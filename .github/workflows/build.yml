@@ -63,9 +63,9 @@ jobs:
                 compileSdk = 34
 
                 defaultConfig {
-                    applicationId = "com.example.reelcommenter"
+                    applicationId = "com.titan.reelcommenter"
                     minSdk = 24
-                    targetSdk = 34
+                    targetSdk = 30
                     versionCode = 1
                     versionName = "1.0"
                 }
