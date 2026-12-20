@@ -10,31 +10,30 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Set up JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.2.1'
-
       - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
-            "platforms;android-33" \
-            "build-tools;33.0.2" \
-            "platform-tools"
+          sdkmanager "platforms;android-33" "build-tools;33.0.2" "platform-tools"
 
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+      - name: Install Gradle 8.2.1
+        run: |
+          curl -L https://services.gradle.org/distributions/gradle-8.2.1-bin.zip -o gradle.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.2.1/bin" >> "$GITHUB_PATH"
 
-      - name: Create Android Project Structure
+      - name: Create Android Project
         run: |
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -44,15 +43,12 @@ jobs:
                   gradlePluginPortal()
               }
           }
-
           dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
                   google()
                   mavenCentral()
               }
           }
-
           rootProject.name = 'InstaAutoComment'
           include ':app'
           EOF
@@ -86,8 +82,7 @@ jobs:
           }
           EOF
 
-          if [ ! -f app/src/main/AndroidManifest.xml ]; then
-            cat > app/src/main/AndroidManifest.xml <<'EOF'
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
                   android:label="InstaAutoComment"
@@ -95,14 +90,19 @@ jobs:
               </application>
           </manifest>
           EOF
-          fi
 
-      - name: Build Debug APK
+      - name: Verify tools
+        run: |
+          java -version
+          gradle --version
+          sdkmanager --version
+
+      - name: Build APK
         run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
-          name: app-debug
+          name: InstaAutoComment-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
