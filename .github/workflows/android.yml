@@ -44,7 +44,7 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
-            "platforms;android-33" \
+            "platforms;android-34" \
             "build-tools;33.0.2"
 
       - name: Install Gradle 8.2.1
@@ -102,7 +102,7 @@ jobs:
 
           android {
               namespace 'com.example.instaautocomment'
-              compileSdk 33
+              compileSdk 34
 
               defaultConfig {
                   applicationId 'com.example.instaautocomment'
