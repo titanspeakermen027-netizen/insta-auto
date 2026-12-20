@@ -15,17 +15,44 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Create Gradle Wrapper files
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create Minimal Android Project Structure
         run: |
-          mkdir -p gradle/wrapper
-          echo "distributionBase=GRADLE_USER_HOME" > gradle/wrapper/gradle-wrapper.properties
-          echo "distributionPath=wrapper/dists" >> gradle/wrapper/gradle-wrapper.properties
-          echo "distributionUrl=https\://services.gradle.org/distributions/gradle-8.0-bin.zip" >> gradle/wrapper/gradle-wrapper.properties
-          
           echo "include ':app'" > settings.gradle
+          
           mkdir -p app
-          echo "apply plugin: 'com.android.application'" > app/build.gradle
-          echo "android { namespace 'com.example.instaautocomment' compileSdk 33 defaultConfig { applicationId 'com.example.instaautocomment' minSdk 24 targetSdk 33 versionCode 1 versionName '1.0' } }" >> app/build.gradle
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android' version '1.8.0' apply false
+          }
+          apply plugin: 'com.android.application'
+          
+          android {
+              namespace 'com.example.instaautocomment'
+              compileSdk 33
+              defaultConfig {
+                  applicationId 'com.example.instaautocomment'
+                  minSdk 24
+                  targetSdk 33
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+          EOF
+
+      - name: Make Gradlew Executable
+        run: |
+          gradle wrapper
+          chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug || gradle assembleDebug || true
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v3
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
