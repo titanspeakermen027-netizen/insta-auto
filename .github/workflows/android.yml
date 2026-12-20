@@ -127,6 +127,7 @@ jobs:
           EOF
 
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          printf "android.useAndroidX=true\n" > gradle.properties
 
       - name: Verify build tools
         run: |
