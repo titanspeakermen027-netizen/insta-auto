@@ -1,0 +1,320 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generate project files
+        run: |
+            mkdir -p .
+            cat > settings.gradle.kts <<'EOF'
+            pluginManagement {
+                repositories {
+                    google()
+                    mavenCentral()
+                    gradlePluginPortal()
+                }
+            }
+            dependencyResolutionManagement {
+                repositories {
+                    google()
+                    mavenCentral()
+                }
+            }
+            rootProject.name = "ReelCommenter"
+            include(":app")
+            EOF
+            mkdir -p .
+            cat > build.gradle.kts <<'EOF'
+            plugins {
+                id("com.android.application") version "8.5.2" apply false
+                id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+            }
+            EOF
+            mkdir -p .
+            cat > gradle.properties <<'EOF'
+            org.gradle.jvmargs=-Xmx2g
+            android.useAndroidX=false
+            kotlin.code.style=official
+            EOF
+            mkdir -p app
+            cat > app/build.gradle.kts <<'EOF'
+            plugins {
+                id("com.android.application")
+                id("org.jetbrains.kotlin.android")
+            }
+
+            android {
+                namespace = "com.example.reelcommenter"
+                compileSdk = 34
+
+                defaultConfig {
+                    applicationId = "com.example.reelcommenter"
+                    minSdk = 24
+                    targetSdk = 34
+                    versionCode = 1
+                    versionName = "1.0"
+                }
+
+                compileOptions {
+                    sourceCompatibility = JavaVersion.VERSION_17
+                    targetCompatibility = JavaVersion.VERSION_17
+                }
+                kotlinOptions {
+                    jvmTarget = "17"
+                }
+            }
+            EOF
+            mkdir -p app/src/main
+            cat > app/src/main/AndroidManifest.xml <<'EOF'
+            <?xml version="1.0" encoding="utf-8"?>
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <application android:label="@string/app_name">
+                    <activity android:name=".MainActivity" android:exported="true">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                    <service
+                        android:name=".ReelService"
+                        android:exported="true"
+                        android:label="@string/app_name"
+                        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                        <intent-filter>
+                            <action android:name="android.accessibilityservice.AccessibilityService" />
+                        </intent-filter>
+                        <meta-data
+                            android:name="android.accessibilityservice"
+                            android:resource="@xml/accessibility_service_config" />
+                    </service>
+                </application>
+            </manifest>
+            EOF
+            mkdir -p app/src/main/java/com/example/reelcommenter
+            cat > app/src/main/java/com/example/reelcommenter/ReelService.kt <<'EOF'
+            package com.example.reelcommenter
+
+            import android.accessibilityservice.AccessibilityService
+            import android.os.Bundle
+            import android.os.Handler
+            import android.os.Looper
+            import android.util.Log
+            import android.view.accessibility.AccessibilityEvent
+            import android.view.accessibility.AccessibilityNodeInfo
+            import java.text.SimpleDateFormat
+            import java.util.Date
+            import java.util.Locale
+            import kotlin.random.Random
+
+            class ReelService : AccessibilityService() {
+
+                companion object {
+                    const val TAG = "ReelCommenter"
+                    const val IG = "com.instagram.android"
+
+                    // ===== الإعدادات =====
+                    const val COMMENT_TEXT = "Impossible 🗿🔥"
+                    const val CHANCE = 0.5            // احتمال التعليق على كل ريل (0.0 - 1.0)
+                    const val MIN_GAP_MS = 20_000L    // أقل فاصل بين تعليقين
+                    const val DAILY_CAP = 30          // أقصى عدد تعليقات باليوم
+                    const val DEBUG_DUMP = false      // true = يطبع شجرة الشاشة في Logcat لتعديل المحددات
+                    // ======================
+
+                    val COMMENT_BTN = listOf("comment", "تعليق")
+                    val POST_BTN = listOf("post", "نشر")
+                }
+
+                private val handler = Handler(Looper.getMainLooper())
+                private var pending = false
+                private var busy = false
+                private var needScroll = false   // لازم تسوي سحب لريل جديد قبل التعليق التالي
+                private var lastTime = 0L
+                private var dayKey = ""
+                private var count = 0
+
+                override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+                    if (e == null || e.packageName != IG || busy) return
+                    if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) needScroll = false
+                    if (!pending) {
+                        pending = true
+                        handler.postDelayed({ pending = false; tick() }, 3000L + Random.nextLong(3000))
+                    }
+                }
+
+                override fun onInterrupt() {}
+
+                private fun tick() {
+                    if (busy || needScroll) return
+                    val root = rootInActiveWindow ?: return
+                    if (root.packageName != IG) return
+                    if (DEBUG_DUMP) dump(root, 0)
+                    if (!hasIdContaining(root, "clips")) return          // مو داخل ريلز
+                    if (System.currentTimeMillis() - lastTime < MIN_GAP_MS) return
+                    if (!underCap()) return
+                    val btn = find(root, COMMENT_BTN, exact = false) { true } ?: return
+                    if (Random.nextDouble() > CHANCE) { needScroll = true; return }
+                    busy = true
+                    click(btn)
+                    handler.postDelayed({ step2() }, 1500)
+                }
+
+                private fun step2() {
+                    val root = rootInActiveWindow
+                    val input = root?.let { findEditable(it) }
+                    if (input == null) { finish(false); return }
+                    input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, COMMENT_TEXT)
+                    }
+                    input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    handler.postDelayed({ step3() }, 1200)
+                }
+
+                private fun step3() {
+                    val root = rootInActiveWindow
+                    val post = root?.let { find(it, POST_BTN, exact = true) { n -> n.isClickable || n.parent?.isClickable == true } }
+                    if (post == null) { finish(false); return }
+                    click(post)
+                    handler.postDelayed({ step4() }, 1500)
+                }
+
+                private fun step4() {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    handler.postDelayed({
+                        val root = rootInActiveWindow
+                        if (root != null && findEditable(root) != null) performGlobalAction(GLOBAL_ACTION_BACK)
+                        finish(true)
+                    }, 800)
+                }
+
+                private fun finish(ok: Boolean) {
+                    if (ok) { count++; lastTime = System.currentTimeMillis() }
+                    needScroll = true
+                    busy = false
+                    Log.d(TAG, "done ok=$ok count=$count")
+                }
+
+                private fun underCap(): Boolean {
+                    val today = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                    if (today != dayKey) { dayKey = today; count = 0 }
+                    return count < DAILY_CAP
+                }
+
+                // ---------- أدوات البحث في الشاشة ----------
+                private fun label(n: AccessibilityNodeInfo): String =
+                    (n.contentDescription ?: n.text ?: "").toString().trim().lowercase()
+
+                private fun find(
+                    n: AccessibilityNodeInfo, keys: List<String>, exact: Boolean,
+                    ok: (AccessibilityNodeInfo) -> Boolean
+                ): AccessibilityNodeInfo? {
+                    val l = label(n)
+                    if (l.isNotEmpty() && keys.any { if (exact) l == it else l.startsWith(it) } && ok(n)) return n
+                    for (i in 0 until n.childCount) {
+                        val c = n.getChild(i) ?: continue
+                        find(c, keys, exact, ok)?.let { return it }
+                    }
+                    return null
+                }
+
+                private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (n.isEditable) return n
+                    for (i in 0 until n.childCount) {
+                        val c = n.getChild(i) ?: continue
+                        findEditable(c)?.let { return it }
+                    }
+                    return null
+                }
+
+                private fun hasIdContaining(n: AccessibilityNodeInfo, s: String): Boolean {
+                    if (n.viewIdResourceName?.contains(s) == true) return true
+                    for (i in 0 until n.childCount) {
+                        val c = n.getChild(i) ?: continue
+                        if (hasIdContaining(c, s)) return true
+                    }
+                    return false
+                }
+
+                private fun click(n: AccessibilityNodeInfo) {
+                    var cur: AccessibilityNodeInfo? = n
+                    while (cur != null && !cur.isClickable) cur = cur.parent
+                    (cur ?: n).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+
+                private fun dump(n: AccessibilityNodeInfo, d: Int) {
+                    Log.d(TAG, " ".repeat(d) + "${n.className} id=${n.viewIdResourceName} desc=${n.contentDescription} text=${n.text}")
+                    for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, d + 1) }
+                }
+            }
+            EOF
+            mkdir -p app/src/main/java/com/example/reelcommenter
+            cat > app/src/main/java/com/example/reelcommenter/MainActivity.kt <<'EOF'
+            package com.example.reelcommenter
+
+            import android.app.Activity
+            import android.content.Intent
+            import android.os.Bundle
+            import android.provider.Settings
+            import android.widget.Button
+            import android.widget.LinearLayout
+            import android.widget.TextView
+
+            class MainActivity : Activity() {
+                override fun onCreate(b: Bundle?) {
+                    super.onCreate(b)
+                    val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
+                    layout.addView(TextView(this).apply {
+                        text = "فعّل خدمة Reel Commenter من إعدادات الوصول، وبعدها افتح إنستغرام."
+                        textSize = 18f
+                    })
+                    layout.addView(Button(this).apply {
+                        text = "فتح إعدادات الوصول"
+                        setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    })
+                    setContentView(layout)
+                }
+            }
+            EOF
+            mkdir -p app/src/main/res/xml
+            cat > app/src/main/res/xml/accessibility_service_config.xml <<'EOF'
+            <?xml version="1.0" encoding="utf-8"?>
+            <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+                android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeViewScrolled"
+                android:accessibilityFeedbackType="feedbackGeneric"
+                android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+                android:canRetrieveWindowContent="true"
+                android:packageNames="com.instagram.android"
+                android:notificationTimeout="200"
+                android:description="@string/service_desc" />
+            EOF
+            mkdir -p app/src/main/res/values
+            cat > app/src/main/res/values/strings.xml <<'EOF'
+            <resources>
+                <string name="app_name">Reel Commenter</string>
+                <string name="service_desc">يكتب تعليقاً تلقائياً على الريلز في إنستغرام</string>
+            </resources>
+            EOF
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelCommenter-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
