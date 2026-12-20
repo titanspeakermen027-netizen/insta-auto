@@ -23,7 +23,7 @@ class AutoCommentService : AccessibilityService() {
             val child = node.getChild(i) ?: continue
             if (child.className?.toString()?.contains("EditText") == true) {
                 val arguments = Bundle()
-                arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHAR_SEQUENCE, targetText)
+                arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, targetText)
                 child.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
                 clickPostButton(node)
                 return true
