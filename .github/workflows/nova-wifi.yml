@@ -31,6 +31,10 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Prepare project directory
+        working-directory: .
+        run: mkdir -p nova-wifi
+
       - name: Generate isolated NOVA WiFi Android project
         run: |
           mkdir -p app/src/main/java/com/nova/wifi app/src/main/res/values
