@@ -1,0 +1,314 @@
+name: NOVA WiFi APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/nova-wifi.yml"
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nova-wifi
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Generate isolated NOVA WiFi Android project
+        run: |
+          mkdir -p app/src/main/java/com/nova/wifi app/src/main/res/values
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "NOVA-WiFi"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.nova.wifi"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.nova.wifi"
+                  minSdk = 26
+                  targetSdk = 30
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <application
+                  android:allowBackup="false"
+                  android:label="NOVA WiFi"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/nova/wifi/MainActivity.kt <<'EOF'
+          package com.nova.wifi
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.ClipboardManager
+          import android.content.ClipData
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.wifi.WifiManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+              private var wifiManager: WifiManager? = null
+              private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+              private lateinit var status: TextView
+              private lateinit var details: TextView
+              private lateinit var startButton: Button
+              private lateinit var stopButton: Button
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                  buildUi()
+                  refreshNetwork()
+                  if (Build.VERSION.SDK_INT >= 23 &&
+                      checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 41)
+                  }
+              }
+
+              private fun buildUi() {
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(28, 36, 28, 28)
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setBackgroundColor(0xFF090711.toInt())
+                  }
+                  fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+                      TextView(this).apply {
+                          this.text = value
+                          textSize = size
+                          setTextColor(color)
+                          if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+                          gravity = Gravity.CENTER
+                          setPadding(8, 12, 8, 12)
+                      }
+                  root.addView(text("NOVA WiFi", 30f, 0xFFB794F6.toInt(), true))
+                  root.addView(text("إدارة نقطة الاتصال والشبكة المحلية", 15f, 0xFFE9E4F5.toInt()))
+                  status = text("جاري فحص الشبكة…", 17f, 0xFFFFFFFF.toInt(), true)
+                  root.addView(status)
+                  details = text("", 14f, 0xFFCBC4D9.toInt())
+                  root.addView(details)
+
+                  val connected = Button(this).apply {
+                      this.text = "تحديث معلومات Wi-Fi"
+                      setOnClickListener { refreshNetwork() }
+                  }
+                  root.addView(connected)
+
+                  val settings = Button(this).apply {
+                      this.text = "إعدادات نقطة الاتصال ومشاركة Wi-Fi"
+                      setOnClickListener { openTetherSettings() }
+                  }
+                  root.addView(settings)
+
+                  startButton = Button(this).apply {
+                      this.text = "إنشاء شبكة محلية بلا إنترنت"
+                      setOnClickListener { startLocalHotspot() }
+                  }
+                  root.addView(startButton)
+
+                  stopButton = Button(this).apply {
+                      this.text = "إيقاف الشبكة المحلية"
+                      isEnabled = false
+                      setOnClickListener { stopLocalHotspot() }
+                  }
+                  root.addView(stopButton)
+
+                  root.addView(text(
+                      "مهم: الشبكة المحلية لا توفر الإنترنت. مشاركة اتصال Wi-Fi الحالي تعتمد على دعم الهاتف والنظام. " +
+                      "Android لا يسمح للتطبيق العادي بتغيير اسم وكلمة مرور Hotspot النظام أو جعله مفتوحاً؛ " +
+                      "يمكن تعديلها من إعدادات النظام إذا كانت الخيارات متاحة.",
+                      13f, 0xFFFFD59A.toInt()
+                  ))
+                  setContentView(root)
+              }
+
+              private fun refreshNetwork() {
+                  try {
+                      val info = wifiManager?.connectionInfo
+                      val ssid = info?.ssid?.removeSurrounding("\"", "\"") ?: "غير معروف"
+                      val ip = info?.ipAddress ?: 0
+                      val ipText = if (ip == 0) "غير متاح" else
+                          listOf(ip and 255, ip shr 8 and 255, ip shr 16 and 255, ip shr 24 and 255).joinToString(".")
+                      details.text = "الشبكة الحالية: $ssid\nعنوان IP: $ipText"
+                      status.text = if (info != null && info.networkId != -1) "متصل بشبكة Wi-Fi" else "غير متصل بشبكة Wi-Fi"
+                  } catch (_: SecurityException) {
+                      details.text = "اسم الشبكة يحتاج إذن الموقع وتفعيل خدمة الموقع من إعدادات الهاتف."
+                      status.text = "تعذر قراءة معلومات الشبكة"
+                  }
+              }
+
+              private fun openTetherSettings() {
+                  val intents = listOf(
+                      Intent("android.settings.TETHER_SETTINGS"),
+                      Intent("android.settings.WIFI_SETTINGS"),
+                      Intent(Settings.ACTION_SETTINGS)
+                  )
+                  for (intent in intents) {
+                      try {
+                          startActivity(intent)
+                          return
+                      } catch (_: Exception) { }
+                  }
+              }
+
+              private fun startLocalHotspot() {
+                  if (Build.VERSION.SDK_INT < 26) {
+                      toast("هذه الميزة تحتاج Android 8 أو أحدث")
+                      return
+                  }
+                  if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 41)
+                      return
+                  }
+                  if (reservation != null) {
+                      toast("الشبكة المحلية تعمل بالفعل")
+                      return
+                  }
+                  try {
+                      wifiManager?.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                          override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
+                              reservation = res
+                              val config = res.wifiConfiguration
+                              val ssid = config?.SSID ?: "غير متاح"
+                              val pass = config?.preSharedKey ?: "غير متاح"
+                              status.text = "الشبكة المحلية تعمل"
+                              details.text = "اسم الشبكة: $ssid\nكلمة المرور: $pass\nهذه الشبكة محلية ولا تحتوي على إنترنت."
+                              startButton.isEnabled = false
+                              stopButton.isEnabled = true
+                              val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                              startButton.setOnLongClickListener {
+                                  clipboard.setPrimaryClip(ClipData.newPlainText("NOVA WiFi", "$ssid\n$pass"))
+                                  toast("تم نسخ بيانات الشبكة")
+                                  true
+                              }
+                          }
+                          override fun onStopped() {
+                              reservation = null
+                              status.text = "تم إيقاف الشبكة المحلية"
+                              startButton.isEnabled = true
+                              stopButton.isEnabled = false
+                          }
+                          override fun onFailed(reason: Int) {
+                              reservation = null
+                              status.text = "تعذر إنشاء الشبكة المحلية"
+                              details.text = "رمز الخطأ: $reason. قد يكون Hotspot آخر قيد التشغيل أو أن الجهاز لا يدعم الميزة حالياً."
+                              startButton.isEnabled = true
+                              stopButton.isEnabled = false
+                          }
+                      }, android.os.Handler(mainLooper))
+                  } catch (e: SecurityException) {
+                      toast("تحقق من إذن الموقع وتفعيل خدمة الموقع")
+                  } catch (e: Exception) {
+                      toast("تعذر تشغيل الشبكة: ${e.message ?: "خطأ غير معروف"}")
+                  }
+              }
+
+              private fun stopLocalHotspot() {
+                  reservation?.close()
+                  reservation = null
+                  status.text = "تم طلب إيقاف الشبكة المحلية"
+                  startButton.isEnabled = true
+                  stopButton.isEnabled = false
+              }
+
+              private fun toast(message: String) =
+                  Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+              override fun onDestroy() {
+                  reservation?.close()
+                  reservation = null
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+      - name: Build NOVA WiFi APK
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-WiFi-APK
+          path: nova-wifi/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
