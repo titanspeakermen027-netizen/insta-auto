@@ -1,0 +1,441 @@
+name: CREST AWARDS Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - ".github/workflows/crest-awards.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crest-awards-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build CREST AWARDS APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generate isolated Android project
+        shell: bash
+        run: |
+          mkdir -p crest-awards/app/src/main/java/com/crest/awards
+          mkdir -p crest-awards/app/src/main/res/values
+
+          cat > crest-awards/settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "CrestAwards"
+          include(":app")
+          EOF
+
+          cat > crest-awards/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > crest-awards/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > crest-awards/app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.crest.awards"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.crest.awards"
+                  minSdk = 23
+                  targetSdk = 28
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+
+          cat > crest-awards/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="false"
+                  android:label="CREST AWARDS"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > crest-awards/app/src/main/java/com/crest/awards/MainActivity.kt <<'EOF'
+          package com.crest.awards
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.*
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.util.UUID
+
+          data class Nominee(val id: String, var name: String, var bio: String, var votes: Int = 0)
+          data class Category(val id: String, var name: String, val nominees: MutableList<Nominee> = mutableListOf())
+          data class Award(val id: String, var name: String, var description: String, var rule: String, val categories: MutableList<Category> = mutableListOf())
+
+          class MainActivity : Activity() {
+              private val bg = Color.rgb(9, 9, 9)
+              private val panel = Color.rgb(25, 24, 21)
+              private val gold = Color.rgb(214, 177, 94)
+              private val cream = Color.rgb(245, 239, 224)
+              private val muted = Color.rgb(165, 157, 140)
+              private val awards = mutableListOf<Award>()
+              private val voted = mutableSetOf<String>()
+              private val prefs by lazy { getSharedPreferences("crest_data", MODE_PRIVATE) }
+              private lateinit var body: LinearLayout
+              private var tab = "home"
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.statusBarColor = bg
+                  window.navigationBarColor = bg
+                  load()
+                  if (awards.isEmpty()) seed()
+                  shell()
+              }
+
+              private fun uid() = UUID.randomUUID().toString()
+
+              private fun load() {
+                  try {
+                      val list = JSONArray(prefs.getString("awards", "[]"))
+                      for (i in 0 until list.length()) {
+                          val x = list.getJSONObject(i)
+                          val a = Award(x.getString("id"), x.getString("name"), x.optString("description"), x.optString("rule", "ONE"))
+                          val cats = x.optJSONArray("categories") ?: JSONArray()
+                          for (j in 0 until cats.length()) {
+                              val y = cats.getJSONObject(j)
+                              val c = Category(y.getString("id"), y.getString("name"))
+                              val ns = y.optJSONArray("nominees") ?: JSONArray()
+                              for (k in 0 until ns.length()) {
+                                  val z = ns.getJSONObject(k)
+                                  c.nominees.add(Nominee(z.getString("id"), z.getString("name"), z.optString("bio"), z.optInt("votes")))
+                              }
+                              a.categories.add(c)
+                          }
+                          awards.add(a)
+                      }
+                      val v = JSONArray(prefs.getString("voted", "[]"))
+                      for (i in 0 until v.length()) voted.add(v.getString(i))
+                  } catch (_: Exception) { awards.clear(); voted.clear() }
+              }
+
+              private fun save() {
+                  val list = JSONArray()
+                  awards.forEach { a ->
+                      val x = JSONObject().put("id", a.id).put("name", a.name).put("description", a.description).put("rule", a.rule)
+                      val cats = JSONArray()
+                      a.categories.forEach { c ->
+                          val y = JSONObject().put("id", c.id).put("name", c.name)
+                          val ns = JSONArray()
+                          c.nominees.forEach { n -> ns.put(JSONObject().put("id", n.id).put("name", n.name).put("bio", n.bio).put("votes", n.votes)) }
+                          y.put("nominees", ns); cats.put(y)
+                      }
+                      x.put("categories", cats); list.put(x)
+                  }
+                  val v = JSONArray()
+                  voted.forEach { v.put(it) }
+                  prefs.edit().putString("awards", list.toString()).putString("voted", v.toString()).apply()
+              }
+
+              private fun seed() {
+                  val a = Award(uid(), "CREST DIGITAL AWARDS", "مسابقة تجريبية، يمكنك تعديلها أو حذفها.", "ONE")
+                  val c = Category(uid(), "أفضل صانع محتوى")
+                  c.nominees.add(Nominee(uid(), "Nominee One", "مترشح تجريبي"))
+                  c.nominees.add(Nominee(uid(), "Nominee Two", "مترشح تجريبي"))
+                  a.categories.add(c); awards.add(a); save()
+              }
+
+              private fun shell() {
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+                  val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 20, 22, 14) }
+                  val logo = label("CREST", 30f, gold, true); logo.letterSpacing = 0.2f
+                  header.addView(logo); header.addView(label("AWARDS  •  منصة الجوائز والتصويت", 11f, muted, true))
+                  root.addView(header)
+                  root.addView(View(this).apply { setBackgroundColor(gold); layoutParams = LinearLayout.LayoutParams(-1, 1) })
+                  val scroll = ScrollView(this)
+                  body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(17, 18, 17, 22) }
+                  scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+                  val nav = LinearLayout(this).apply { gravity = Gravity.CENTER; setBackgroundColor(Color.rgb(17, 17, 16)) }
+                  nav.addView(navItem("الرئيسية", "home"), LinearLayout.LayoutParams(0, 54, 1f))
+                  nav.addView(navItem("إدارة الجوائز", "manage"), LinearLayout.LayoutParams(0, 54, 1f))
+                  nav.addView(navItem("الإعدادات", "settings"), LinearLayout.LayoutParams(0, 54, 1f))
+                  root.addView(nav); setContentView(root); render()
+              }
+
+              private fun navItem(s: String, target: String) = Button(this).apply {
+                  text = s; isAllCaps = false; textSize = 11f; setTextColor(if (tab == target) gold else muted); setBackgroundColor(Color.TRANSPARENT)
+                  setOnClickListener { tab = target; render() }
+              }
+
+              private fun render() {
+                  body.removeAllViews()
+                  when (tab) {
+                      "manage" -> manageScreen()
+                      "settings" -> settingsScreen()
+                      else -> homeScreen()
+                  }
+              }
+
+              private fun homeScreen() {
+                  body.addView(label("منصة الجوائز", 24f, cream, true))
+                  body.addView(label("تصفّح المسابقات والفئات وصوّت للمترشحين.", 13f, muted))
+                  gap(16)
+                  val totalNominees = awards.sumOf { a -> a.categories.sumOf { it.nominees.size } }
+                  val totalVotes = awards.sumOf { a -> a.categories.sumOf { c -> c.nominees.sumOf { it.votes } } }
+                  val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  stats.addView(stat("المسابقات", awards.size.toString()), LinearLayout.LayoutParams(0, 78, 1f))
+                  stats.addView(stat("المترشحون", totalNominees.toString()), LinearLayout.LayoutParams(0, 78, 1f))
+                  stats.addView(stat("الأصوات", totalVotes.toString()), LinearLayout.LayoutParams(0, 78, 1f))
+                  body.addView(stats); gap(20)
+                  body.addView(label("المسابقات الحالية", 17f, cream, true))
+                  if (awards.isEmpty()) body.addView(label("لا توجد مسابقات حالياً.", 13f, muted))
+                  awards.forEach { showAward(it, false) }
+              }
+
+              private fun manageScreen() {
+                  body.addView(label("لوحة الإدارة", 24f, cream, true))
+                  body.addView(label("إدارة مسابقات متعددة، فئات ومترشحين وقواعد تصويت مستقلة.", 13f, muted))
+                  gap(12)
+                  body.addView(action("+ إنشاء مسابقة جديدة") { createAward() })
+                  gap(12)
+                  awards.forEach { showAward(it, true) }
+              }
+
+              private fun settingsScreen() {
+                  body.addView(label("الإعدادات", 24f, cream, true))
+                  body.addView(info("التخزين", "تُحفظ المسابقات والأصوات محلياً على هذا الجهاز."))
+                  body.addView(info("حدود النسخة الحالية", "التصويت غير متزامن بين الأجهزة. لا تستخدم هذه النسخة لإعلان نتائج تصويت عام قبل ربطها بخادم مركزي."))
+                  body.addView(info("الإصدار", "CREST AWARDS 1.0.0"))
+                  body.addView(action("تصدير نسخة احتياطية") { export() })
+                  gap(8)
+                  body.addView(action("إعادة ضبط البيانات التجريبية") {
+                      AlertDialog.Builder(this).setTitle("إعادة ضبط").setMessage("سيتم حذف البيانات المحلية الحالية.")
+                          .setNegativeButton("إلغاء", null).setPositiveButton("حذف") { _, _ -> awards.clear(); voted.clear(); seed(); render() }.show()
+                  })
+              }
+
+              private fun showAward(a: Award, admin: Boolean) {
+                  val card = card()
+                  val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                  val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  titles.addView(label(a.name, 16f, gold, true))
+                  titles.addView(label(a.categories.size.toString() + " فئات • " + a.categories.sumOf { it.nominees.size } + " مترشح", 10f, muted))
+                  head.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+                  if (admin) head.addView(small("إدارة") { awardMenu(a) })
+                  card.addView(head)
+                  if (a.description.isNotBlank()) card.addView(label(a.description, 12f, muted))
+                  gapInside(card, 8)
+                  a.categories.forEach { c ->
+                      val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(11, 10, 11, 10); background = rounded(Color.rgb(34, 32, 27), 12) }
+                      box.addView(label(c.name, 14f, cream, true))
+                      c.nominees.forEach { n ->
+                          val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 6, 0, 6) }
+                          val detail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                          detail.addView(label(n.name, 13f, cream, true))
+                          detail.addView(label(n.bio + "  •  " + n.votes + " صوت", 10f, muted))
+                          row.addView(detail, LinearLayout.LayoutParams(0, -2, 1f))
+                          row.addView(small(if (admin) "تعديل" else "صوّت") {
+                              if (admin) editNominee(c, n) else vote(a, c, n)
+                          })
+                          box.addView(row)
+                      }
+                      if (admin) box.addView(small("+ إضافة مترشح") { createNominee(c) })
+                      card.addView(box); gapInside(card, 8)
+                  }
+                  if (admin) card.addView(small("+ إضافة فئة") { createCategory(a) })
+                  body.addView(card); gap(12)
+              }
+
+              private fun vote(a: Award, c: Category, n: Nominee) {
+                  val key = a.id + ":" + c.id
+                  val used = voted.count { it.startsWith(key + ":") }
+                  val limit = when (a.rule) { "THREE" -> 3; "OPEN" -> Int.MAX_VALUE; else -> 1 }
+                  if (used >= limit) { toast("وصلت إلى الحد المسموح لهذه الفئة على هذا الجهاز."); return }
+                  AlertDialog.Builder(this).setTitle("تأكيد التصويت")
+                      .setMessage("هل تؤكد التصويت لصالح " + n.name + "؟")
+                      .setNegativeButton("رجوع", null)
+                      .setPositiveButton("تأكيد") { _, _ ->
+                          n.votes++; voted.add(key + ":" + uid()); save(); toast("تم تسجيل الصوت محلياً."); render()
+                      }.show()
+              }
+
+              private fun createAward() {
+                  val box = form()
+                  val name = input("اسم المسابقة"); val desc = input("وصف المسابقة")
+                  val rule = Spinner(this)
+                  val labels = listOf("صوت واحد لكل فئة", "3 أصوات لكل فئة", "تصويت مفتوح")
+                  val codes = listOf("ONE", "THREE", "OPEN")
+                  rule.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+                  box.addView(name); box.addView(desc); box.addView(rule)
+                  AlertDialog.Builder(this).setTitle("مسابقة جديدة").setView(box).setNegativeButton("إلغاء", null)
+                      .setPositiveButton("إنشاء") { _, _ ->
+                          if (name.text.toString().isNotBlank()) {
+                              awards.add(0, Award(uid(), name.text.toString().trim(), desc.text.toString().trim(), codes[rule.selectedItemPosition]))
+                              save(); render()
+                          } else toast("اكتب اسم المسابقة.")
+                      }.show()
+              }
+
+              private fun awardMenu(a: Award) {
+                  val opts = arrayOf("تعديل بيانات المسابقة", "تغيير قاعدة التصويت", "إضافة فئة", "حذف المسابقة")
+                  AlertDialog.Builder(this).setTitle(a.name).setItems(opts) { _, i ->
+                      when (i) {
+                          0 -> editAward(a)
+                          1 -> changeRule(a)
+                          2 -> createCategory(a)
+                          3 -> AlertDialog.Builder(this).setTitle("حذف المسابقة؟").setNegativeButton("إلغاء", null)
+                              .setPositiveButton("حذف") { _, _ -> awards.remove(a); save(); render() }.show()
+                      }
+                  }.show()
+              }
+
+              private fun editAward(a: Award) {
+                  val box = form(); val name = input("اسم المسابقة"); name.setText(a.name)
+                  val desc = input("الوصف"); desc.setText(a.description)
+                  box.addView(name); box.addView(desc)
+                  AlertDialog.Builder(this).setTitle("تعديل المسابقة").setView(box).setNegativeButton("إلغاء", null)
+                      .setPositiveButton("حفظ") { _, _ ->
+                          if (name.text.toString().isNotBlank()) { a.name = name.text.toString().trim(); a.description = desc.text.toString().trim(); save(); render() }
+                      }.show()
+              }
+
+              private fun changeRule(a: Award) {
+                  val names = arrayOf("صوت واحد لكل فئة", "3 أصوات لكل فئة", "تصويت مفتوح")
+                  val codes = listOf("ONE", "THREE", "OPEN")
+                  AlertDialog.Builder(this).setTitle("قاعدة التصويت")
+                      .setSingleChoiceItems(names, codes.indexOf(a.rule)) { d, which -> a.rule = codes[which]; save(); d.dismiss(); render() }
+                      .setNegativeButton("إلغاء", null).show()
+              }
+
+              private fun createCategory(a: Award) {
+                  val name = input("اسم الفئة")
+                  AlertDialog.Builder(this).setTitle("إضافة فئة").setView(name).setNegativeButton("إلغاء", null)
+                      .setPositiveButton("إضافة") { _, _ ->
+                          if (name.text.toString().isNotBlank()) { a.categories.add(Category(uid(), name.text.toString().trim())); save(); render() }
+                      }.show()
+              }
+
+              private fun createNominee(c: Category) {
+                  val box = form(); val name = input("اسم المترشح"); val bio = input("نبذة قصيرة")
+                  box.addView(name); box.addView(bio)
+                  AlertDialog.Builder(this).setTitle("إضافة مترشح").setView(box).setNegativeButton("إلغاء", null)
+                      .setPositiveButton("إضافة") { _, _ ->
+                          if (name.text.toString().isNotBlank()) { c.nominees.add(Nominee(uid(), name.text.toString().trim(), bio.text.toString().trim())); save(); render() }
+                      }.show()
+              }
+
+              private fun editNominee(c: Category, n: Nominee) {
+                  val name = input("اسم المترشح"); name.setText(n.name)
+                  AlertDialog.Builder(this).setTitle("تعديل المترشح").setView(name).setNegativeButton("إلغاء", null)
+                      .setNeutralButton("حذف") { _, _ -> c.nominees.remove(n); save(); render() }
+                      .setPositiveButton("حفظ") { _, _ -> if (name.text.toString().isNotBlank()) { n.name = name.text.toString().trim(); save(); render() } }.show()
+              }
+
+              private fun export() {
+                  val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                      type = "application/json"; putExtra(android.content.Intent.EXTRA_SUBJECT, "CREST AWARDS backup")
+                      putExtra(android.content.Intent.EXTRA_TEXT, prefs.getString("awards", "[]"))
+                  }
+                  startActivity(android.content.Intent.createChooser(send, "تصدير البيانات"))
+              }
+
+              private fun stat(title: String, value: String) = LinearLayout(this).apply {
+                  orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = rounded(panel, 12)
+                  addView(label(value, 20f, gold, true)); addView(label(title, 10f, muted))
+                  (layoutParams as? LinearLayout.LayoutParams)?.setMargins(4, 0, 4, 0)
+              }
+              private fun info(title: String, desc: String) {
+                  val c = card(); c.addView(label(title, 15f, gold, true)); c.addView(label(desc, 12f, muted)); body.addView(c); gap(10)
+              }
+              private fun card() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 14, 14, 14); background = rounded(panel, 16) }
+              private fun form() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18, 8, 18, 0) }
+              private fun input(h: String) = EditText(this).apply {
+                  hint = h; setTextColor(cream); setHintTextColor(muted); textSize = 14f
+                  inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                  layoutDirection = View.LAYOUT_DIRECTION_RTL
+              }
+              private fun label(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+                  text = s; textSize = size; setTextColor(color); gravity = Gravity.RIGHT; setPadding(2, 4, 2, 4)
+                  if (bold) setTypeface(typeface, Typeface.BOLD)
+              }
+              private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat(); setStroke(1, Color.rgb(75, 64, 43)) }
+              private fun action(s: String, click: () -> Unit) = Button(this).apply {
+                  text = s; isAllCaps = false; textSize = 13f; setTextColor(bg); background = rounded(gold, 12); setOnClickListener { click() }
+              }
+              private fun small(s: String, click: () -> Unit) = Button(this).apply {
+                  text = s; isAllCaps = false; textSize = 10f; minHeight = 38; setTextColor(gold); background = rounded(Color.rgb(36, 33, 27), 10); setOnClickListener { click() }
+              }
+              private fun gap(h: Int) { body.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, h) }) }
+              private fun gapInside(box: LinearLayout, h: Int) { box.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, h) }) }
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+          }
+          EOF
+
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace -p crest-awards assembleDebug
+
+      - name: Verify APK exists
+        run: test -s crest-awards/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload CREST AWARDS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CREST-AWARDS-APK
+          path: crest-awards/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
