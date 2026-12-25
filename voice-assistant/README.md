@@ -24,9 +24,9 @@ Run it from **GitHub → Actions → Build NOVA Assistant APK → Run workflow**
 ## First launch
 
 1. Install the APK.
-2. Grant microphone permission.
+2. Grant microphone permission and notification permission when requested.
 3. Open the app's Accessibility settings button and enable **NOVA Assistant Actions**.
-4. Open Instagram, TikTok, or YouTube.
-5. Return to NOVA Assistant, start listening, and speak a listed command.
+4. Return to NOVA Assistant and start listening. A persistent microphone notification appears.
+5. Open Instagram, TikTok, or YouTube and speak one of the listed commands. You can stop listening from the app.
 
-The microphone listens while the NOVA Assistant screen is open and listening is enabled. This version uses Android speech recognition and does not require a Gemini API key. It only implements the listed commands; it is not yet a general-purpose AI agent.
+This version uses Android speech recognition and does not require a Gemini API key. It only implements the listed commands; it is not yet a general-purpose AI agent. The microphone remains active only while the foreground listening service is running.
