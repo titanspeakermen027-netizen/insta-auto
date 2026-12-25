@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NOVA ASSISTANT</string>
+    <string name="accessibility_service_name">NOVA Assistant Actions</string>
+    <string name="accessibility_service_description">ينفذ أوامر النقر والسحب التي تطلبها بصوتك داخل تطبيقات الفيديو المدعومة.</string>
+</resources>
